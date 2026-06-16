@@ -1,6 +1,7 @@
 import base64
 import json
 import os
+import subprocess
 import sys
 import tkinter as tk
 from tkinter import messagebox
@@ -113,6 +114,58 @@ def analyze_text(raw_text: str) -> dict:
         text = text.split("\n", 1)[1].rsplit("```", 1)[0].strip()
     # Raises json.JSONDecodeError if model returns non-JSON despite instructions
     return json.loads(text)
+
+
+def run_applescript(script: str) -> str:
+    result = subprocess.run(
+        ["osascript", "-e", script],
+        capture_output=True, text=True
+    )
+    if result.returncode != 0:
+        raise RuntimeError(f"AppleScript error: {result.stderr.strip()}")
+    return result.stdout.strip()
+
+
+def get_note_names() -> list[str]:
+    """Return list of all note names from Mac Notes."""
+    script = 'tell application "Notes" to get name of every note'
+    raw = run_applescript(script)
+    if not raw:
+        return []
+    return [n.strip() for n in raw.split(",")]
+
+
+def create_note(title: str, body: str, folder: str = "") -> None:
+    """Create a new note. Creates folder if it doesn't exist."""
+    safe_title = title.replace('"', '\\"')
+    safe_body = body.replace("\\", "\\\\").replace('"', '\\"')
+    if folder:
+        safe_folder = folder.replace('"', '\\"')
+        script = f'''
+tell application "Notes"
+    if not (exists folder "{safe_folder}") then
+        make new folder with properties {{name:"{safe_folder}"}}
+    end if
+    make new note at folder "{safe_folder}" with properties {{name:"{safe_title}", body:"{safe_body}"}}
+end tell'''
+    else:
+        script = f'''
+tell application "Notes"
+    make new note with properties {{name:"{safe_title}", body:"{safe_body}"}}
+end tell'''
+    run_applescript(script)
+
+
+def append_to_note(note_name: str, content: str) -> None:
+    """Append content to an existing note."""
+    safe_name = note_name.replace('"', '\\"')
+    safe_content = content.replace("\\", "\\\\").replace('"', '\\"')
+    script = f'''
+tell application "Notes"
+    set theNote to first note whose name is "{safe_name}"
+    set body of theNote to (body of theNote) & "\\n\\n" & "{safe_content}"
+end tell'''
+    run_applescript(script)
 
 
 if __name__ == "__main__":
