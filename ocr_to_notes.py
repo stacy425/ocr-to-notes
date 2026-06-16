@@ -93,42 +93,70 @@ def ocr_images(image_paths: list[str]) -> str:
     return response.content[0].text
 
 
-ANALYSIS_PROMPT = """请分析以下文字内容，返回 JSON 格式结果（不要加 markdown 代码块）：
-{
-  "category": "内容类型（社交媒体截图/收据/名片/文章/表格/笔记/其他）",
-  "suggested_title": "建议的笔记标题",
-  "suggested_folder": "建议保存到哪个 Notes 文件夹",
-  "cleaned_content": "去除UI噪音（时间栏、点赞数、话题标签等）后的核心内容",
-  "structured_data": {},
-  "summary": "一句话摘要"
+ANALYSIS_TOOL = {
+    "name": "save_analysis",
+    "description": "Save the analysis result of the text content",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "category": {
+                "type": "string",
+                "description": "内容类型：社交媒体截图/收据/名片/文章/表格/笔记/其他"
+            },
+            "suggested_title": {
+                "type": "string",
+                "description": "建议的笔记标题"
+            },
+            "suggested_folder": {
+                "type": "string",
+                "description": "建议保存到哪个 Notes 文件夹"
+            },
+            "cleaned_content": {
+                "type": "string",
+                "description": "去除UI噪音（时间栏、点赞数、话题标签等）后的核心内容"
+            },
+            "summary": {
+                "type": "string",
+                "description": "一句话摘要"
+            }
+        },
+        "required": ["category", "suggested_title", "suggested_folder", "cleaned_content", "summary"]
+    }
 }
-
-文字内容：
-"""
 
 
 def analyze_text(raw_text: str) -> dict:
-    """Analyze extracted text and return structured metadata."""
+    """Analyze extracted text and return structured metadata via tool use."""
     client = get_client()
     model = os.environ["ANTHROPIC_MODEL"]
     response = client.messages.create(
         model=model,
         max_tokens=2048,
-        messages=[{"role": "user", "content": ANALYSIS_PROMPT + raw_text}],
+        tools=[ANALYSIS_TOOL],
+        tool_choice={"type": "auto"},
+        messages=[{
+            "role": "user",
+            "content": f"请分析以下文字内容，调用 save_analysis 工具返回结果：\n\n{raw_text}"
+        }],
     )
-    text = response.content[0].text.strip()
-    # Strip markdown code fences if model wraps anyway
-    if text.startswith("```"):
-        text = text.split("\n", 1)[1].rsplit("```", 1)[0].strip()
-    # Raises json.JSONDecodeError if model returns non-JSON despite instructions
-    return json.loads(text)
+    for block in response.content:
+        if block.type == "tool_use" and block.name == "save_analysis":
+            return block.input
+    raise ValueError("Claude did not call the save_analysis tool")
 
 
 def run_applescript(script: str) -> str:
-    result = subprocess.run(
-        ["osascript", "-e", script],
-        capture_output=True, text=True
-    )
+    import tempfile
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".applescript", delete=False, encoding="utf-8") as f:
+        f.write(script)
+        tmp_path = f.name
+    try:
+        result = subprocess.run(
+            ["osascript", tmp_path],
+            capture_output=True, text=True
+        )
+    finally:
+        os.unlink(tmp_path)
     if result.returncode != 0:
         raise RuntimeError(f"AppleScript error: {result.stderr.strip()}")
     return result.stdout.strip()
@@ -150,37 +178,138 @@ end tell'''
     return [n for n in raw.splitlines() if n]
 
 
+def get_folder_names() -> list[str]:
+    """Return folder list (with Parent / Child for subfolders) from Mac Notes."""
+    script = '''tell application "Notes"
+    set topIds to id of every folder of default account
+    set output to ""
+    repeat with tid in topIds
+        set fldr to folder id tid
+        set pname to name of fldr
+        set subFolders to every folder of fldr
+        if (count of subFolders) = 0 then
+            set output to output & pname & "\n"
+        else
+            repeat with sub in subFolders
+                try
+                    set output to output & pname & " / " & (name of sub) & "\n"
+                end try
+            end repeat
+        end if
+    end repeat
+    return output
+end tell'''
+    raw = run_applescript(script)
+    if not raw:
+        return []
+    excluded = {"Recently Deleted"}
+    return [n for n in raw.splitlines() if n and n not in excluded]
+
+
+def _markdown_to_html(text: str, title: str = "") -> str:
+    """Convert markdown to HTML supported by Mac Notes."""
+    import html as html_mod
+    import re
+
+    def esc(s: str) -> str:
+        return html_mod.escape(s)
+
+    def inline(s: str) -> str:
+        s = re.sub(r'\*\*(.+?)\*\*', r'<b>\1</b>', s)
+        s = re.sub(r'(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)', r'<i>\1</i>', s)
+        return s
+
+    # Collapse 3+ consecutive blank lines into 2
+    text = re.sub(r'\n{3,}', '\n\n', text)
+
+    lines = text.split("\n")
+    out = []
+    if title:
+        out.append(f"<h1>{esc(title)}</h1>")
+    prev_blank = False
+    for line in lines:
+        if line.startswith("### "):
+            out.append(f"<h3>{inline(esc(line[4:]))}</h3>")
+            prev_blank = False
+        elif line.startswith("## "):
+            out.append(f"<h2>{inline(esc(line[3:]))}</h2>")
+            prev_blank = False
+        elif line.startswith("# "):
+            out.append(f"<h2>{inline(esc(line[2:]))}</h2>")
+            prev_blank = False
+        elif line.startswith("> "):
+            out.append(f"<blockquote>{inline(esc(line[2:]))}</blockquote>")
+            prev_blank = False
+        elif line.strip() in ("---", "***", "___"):
+            out.append("<hr>")
+            prev_blank = False
+        elif line.startswith("|"):
+            if re.match(r'^\|[-| :]+\|$', line.strip()):
+                continue
+            cells = [c.strip() for c in line.strip().strip("|").split("|")]
+            out.append(inline(" &nbsp;|&nbsp; ".join(esc(c) for c in cells)) + "<br>")
+            prev_blank = False
+        elif line.strip() == "":
+            if not prev_blank:
+                out.append("<br>")
+            prev_blank = True
+        else:
+            out.append(inline(esc(line)) + "<br>")
+            prev_blank = False
+    return "".join(out)
+
+
 def create_note(title: str, body: str, folder: str = "") -> None:
-    """Create a new note. Creates folder if it doesn't exist."""
-    safe_title = title.replace("\\", "\\\\").replace('"', '\\"')
-    safe_body = body.replace("\\", "\\\\").replace('"', '\\"')
-    if folder:
+    """Create a new note. folder supports 'Parent / Child' format."""
+    with open("/tmp/ocr_note_body.txt", "w", encoding="utf-8") as f:
+        f.write(_markdown_to_html(body, title=title))
+
+    if folder and " / " in folder:
+        parent, child = [p.strip() for p in folder.split(" / ", 1)]
+        safe_parent = parent.replace("\\", "\\\\").replace('"', '\\"')
+        safe_child = child.replace("\\", "\\\\").replace('"', '\\"')
+        script = f'''set noteBody to do shell script "cat /tmp/ocr_note_body.txt"
+tell application "Notes"
+    if not (exists folder "{safe_parent}") then
+        make new folder with properties {{name:"{safe_parent}"}}
+    end if
+    set parentFolder to folder "{safe_parent}"
+    if not (exists folder "{safe_child}" of parentFolder) then
+        make new folder at parentFolder with properties {{name:"{safe_child}"}}
+    end if
+    make new note at folder "{safe_child}" of parentFolder with properties {{body:noteBody}}
+end tell'''
+    elif folder:
         safe_folder = folder.replace("\\", "\\\\").replace('"', '\\"')
-        script = f'''
+        script = f'''set noteBody to do shell script "cat /tmp/ocr_note_body.txt"
 tell application "Notes"
     if not (exists folder "{safe_folder}") then
         make new folder with properties {{name:"{safe_folder}"}}
     end if
-    make new note at folder "{safe_folder}" with properties {{name:"{safe_title}", body:"{safe_body}"}}
+    make new note at folder "{safe_folder}" with properties {{body:noteBody}}
 end tell'''
     else:
-        script = f'''
+        script = '''set noteBody to do shell script "cat /tmp/ocr_note_body.txt"
 tell application "Notes"
-    make new note with properties {{name:"{safe_title}", body:"{safe_body}"}}
+    make new note with properties {body:noteBody}
 end tell'''
+
     run_applescript(script)
+    os.unlink("/tmp/ocr_note_body.txt")
 
 
 def append_to_note(note_name: str, content: str) -> None:
     """Append content to an existing note."""
-    safe_name = note_name.replace('"', '\\"')
-    safe_content = content.replace("\\", "\\\\").replace('"', '\\"')
-    script = f'''
+    safe_name = note_name.replace("\\", "\\\\").replace('"', '\\"')
+    with open("/tmp/ocr_note_append.txt", "w", encoding="utf-8") as f:
+        f.write("<br><br>" + _markdown_to_html(content))
+    script = f'''set appendBody to do shell script "cat /tmp/ocr_note_append.txt"
 tell application "Notes"
     set theNote to first note whose name is "{safe_name}"
-    set body of theNote to (body of theNote) & return & return & "{safe_content}"
+    set body of theNote to (body of theNote) & appendBody
 end tell'''
     run_applescript(script)
+    os.unlink("/tmp/ocr_note_append.txt")
 
 
 class App:
@@ -218,7 +347,6 @@ class App:
         btn_frame = tk.Frame(self.root)
         btn_frame.pack(fill="x", **pad)
         tk.Button(btn_frame, text="选择文件（可多选）", command=self._choose_files).pack(side="left")
-        tk.Button(btn_frame, text="从 Photos 导入", command=self._import_from_photos).pack(side="left", padx=4)
 
         # ── Thumbnail sorting area ─────────────────────────────
         self.thumb_frame = tk.LabelFrame(self.root, text="图片排序")
@@ -252,16 +380,22 @@ class App:
         save_frame.pack(fill="x", **pad)
         tk.Label(save_frame, text="笔记标题：").grid(row=0, column=0, sticky="w")
         self.title_var = tk.StringVar()
-        tk.Entry(save_frame, textvariable=self.title_var, width=40).grid(row=0, column=1, sticky="ew")
+        tk.Entry(save_frame, textvariable=self.title_var, width=40).grid(row=0, column=1, columnspan=2, sticky="ew")
         tk.Label(save_frame, text="目标文件夹：").grid(row=1, column=0, sticky="w")
         self.folder_var = tk.StringVar()
-        tk.Entry(save_frame, textvariable=self.folder_var, width=40).grid(row=1, column=1, sticky="ew")
+        self.folder_combo = ttk.Combobox(save_frame, textvariable=self.folder_var, width=37)
+        self.folder_combo.grid(row=1, column=1, sticky="ew")
+        tk.Button(save_frame, text="↻", width=2, command=self._refresh_folders).grid(row=1, column=2)
         save_frame.columnconfigure(1, weight=1)
+        # Load folders in background after UI is ready
+        self.root.after(500, self._refresh_folders)
 
         action_frame = tk.Frame(self.root)
         action_frame.pack(fill="x", **pad)
         tk.Button(action_frame, text="新建笔记", command=self._save_new_note).pack(side="left")
         tk.Button(action_frame, text="追加到已有笔记", command=self._append_note).pack(side="left", padx=4)
+        tk.Button(action_frame, text="清空，处理下一批", command=self._reset,
+                  fg="gray").pack(side="right")
 
     # ── Image input handlers ───────────────────────────────────
     def _add_images(self, paths: list[str]):
@@ -341,37 +475,6 @@ class App:
         )
         self._add_images(list(paths))
 
-    def _import_from_photos(self):
-        import time
-        ts = int(time.time() * 1000)
-        script = f'''
-tell application "Photos"
-    set sel to (get selection)
-    if sel is {{}} then
-        return "ERROR:no_selection"
-    end if
-    set outPaths to ""
-    repeat with i from 1 to count of sel
-        set outPath to "/tmp/ocr_temp_{ts}_" & i & ".jpg"
-        export {{item i of sel}} to (POSIX file outPath) with using originals
-        set outPaths to outPaths & outPath & "\n"
-    end repeat
-    return outPaths
-end tell'''
-        try:
-            result = run_applescript(script)
-        except RuntimeError as e:
-            if "not authorized" in str(e).lower():
-                messagebox.showerror("权限不足", "请在「系统设置 → 隐私与安全性 → 照片」中授权 Terminal 访问 Photos。")
-            else:
-                messagebox.showerror("Photos 导入失败", str(e))
-            return
-        if result.startswith("ERROR:no_selection"):
-            messagebox.showinfo("无选中图片", "请先在 Photos 中选择图片，然后再点此按钮。")
-            return
-        paths = [p.strip() for p in result.splitlines() if p.strip()]
-        self._add_images(paths)
-
     # ── Process handler ────────────────────────────────────────
     def _process(self):
         if not self.image_paths:
@@ -386,7 +489,8 @@ end tell'''
             try:
                 raw = ocr_images(self.image_paths)
             except Exception as e:
-                self.root.after(0, lambda: self._on_process_error(f"OCR 失败：{e}"))
+                err_msg = str(e)
+                self.root.after(0, lambda: self._on_process_error(f"OCR 失败：{err_msg}"))
                 return
 
             self.raw_text = raw
@@ -399,7 +503,8 @@ end tell'''
                 self.analysis = result
                 self.root.after(0, lambda: self._update_analysis_ui(result))
             except Exception as e:
-                self.root.after(0, lambda: self._on_analysis_error(str(e), raw))
+                err_msg = str(e)
+                self.root.after(0, lambda: self._on_analysis_error(err_msg, raw))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -438,6 +543,33 @@ end tell'''
         self.process_btn.config(state="normal")
         messagebox.showwarning("分析失败", f"Claude 分析未成功，已回退到原始文字。\n\n{msg}")
 
+    def _refresh_folders(self):
+        """Load Notes folders into the Combobox in background."""
+        import threading
+        def load():
+            try:
+                folders = get_folder_names()
+                self.root.after(0, lambda: self.folder_combo.config(values=folders))
+            except Exception:
+                pass
+        threading.Thread(target=load, daemon=True).start()
+
+    def _reset(self):
+        """Clear everything and prepare for the next batch."""
+        self.image_paths.clear()
+        self.thumb_refs.clear()
+        self._refresh_thumbs()
+        self.raw_text = ""
+        self.analysis = {}
+        self.raw_text_widget.delete("1.0", "end")
+        self.cleaned_text.delete("1.0", "end")
+        self.lbl_category.config(text="类型：—")
+        self.lbl_summary.config(text="摘要：—")
+        self.title_var.set("")
+        self.folder_var.set("")
+        self.process_btn.config(state="normal")
+        self.status_var.set("就绪")
+
     # ── Save handlers ──────────────────────────────────────────
     def _save_new_note(self):
         content = self.cleaned_text.get("1.0", "end").strip()
@@ -449,6 +581,10 @@ end tell'''
             messagebox.showwarning("缺少标题", "请填写笔记标题。")
             return
         folder = self.folder_var.get().strip()
+        # Remove leading heading line (Notes already shows the title separately)
+        lines = content.splitlines()
+        if lines and lines[0].startswith("#"):
+            content = "\n".join(lines[1:]).lstrip("\n")
         try:
             create_note(title, content, folder)
             self.status_var.set(f"已保存：{title}")
