@@ -438,9 +438,70 @@ end tell'''
         self.process_btn.config(state="normal")
         messagebox.showwarning("分析失败", f"Claude 分析未成功，已回退到原始文字。\n\n{msg}")
 
-    # ── Placeholder handlers (implemented in later tasks) ──────
-    def _save_new_note(self): pass
-    def _append_note(self): pass
+    # ── Save handlers ──────────────────────────────────────────
+    def _save_new_note(self):
+        content = self.cleaned_text.get("1.0", "end").strip()
+        if not content:
+            messagebox.showwarning("无内容", "请先提取文字后再保存。")
+            return
+        title = self.title_var.get().strip()
+        if not title:
+            messagebox.showwarning("缺少标题", "请填写笔记标题。")
+            return
+        folder = self.folder_var.get().strip()
+        try:
+            create_note(title, content, folder)
+            self.status_var.set(f"已保存：{title}")
+            messagebox.showinfo("保存成功", f"笔记「{title}」已保存到 Notes。")
+        except Exception as e:
+            messagebox.showerror("保存失败", f"写入 Notes 失败：\n{e}\n\n内容已保留在文本框，可手动复制。")
+
+    def _append_note(self):
+        content = self.cleaned_text.get("1.0", "end").strip()
+        if not content:
+            messagebox.showwarning("无内容", "请先提取文字后再保存。")
+            return
+        try:
+            names = get_note_names()
+        except Exception as e:
+            messagebox.showerror("获取笔记列表失败", str(e))
+            return
+        if not names:
+            messagebox.showinfo("无笔记", "Notes 中暂无笔记，请使用「新建笔记」。")
+            return
+
+        # Dialog to pick a note
+        dialog = tk.Toplevel(self.root)
+        dialog.title("选择要追加的笔记")
+        dialog.grab_set()
+        tk.Label(dialog, text="选择目标笔记：").pack(padx=12, pady=(12, 4))
+        listbox = tk.Listbox(dialog, width=50, height=15)
+        listbox.pack(padx=12, pady=4)
+        for name in names:
+            listbox.insert("end", name)
+
+        chosen = tk.StringVar()
+
+        def on_confirm():
+            sel = listbox.curselection()
+            if not sel:
+                messagebox.showwarning("未选择", "请选择一个笔记。", parent=dialog)
+                return
+            chosen.set(names[sel[0]])
+            dialog.destroy()
+
+        tk.Button(dialog, text="确认追加", command=on_confirm).pack(pady=(4, 12))
+        dialog.wait_window()
+
+        note_name = chosen.get()
+        if not note_name:
+            return
+        try:
+            append_to_note(note_name, content)
+            self.status_var.set(f"已追加到：{note_name}")
+            messagebox.showinfo("追加成功", f"内容已追加到笔记「{note_name}」。")
+        except Exception as e:
+            messagebox.showerror("追加失败", f"追加到 Notes 失败：\n{e}\n\n内容已保留在文本框，可手动复制。")
 
 
 if __name__ == "__main__":
