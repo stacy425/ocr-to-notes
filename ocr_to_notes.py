@@ -266,7 +266,9 @@ class App:
         valid_exts = SUPPORTED_EXTS
         added = 0
         for p in paths:
-            p = p.strip().strip("{}")  # tkinterdnd2 wraps paths with braces on macOS
+            p = p.strip()
+            if p.startswith("{") and p.endswith("}"):
+                p = p[1:-1]
             if not os.path.isfile(p):
                 continue
             if os.path.splitext(p)[1].lower() not in valid_exts:
@@ -338,18 +340,19 @@ class App:
         self._add_images(list(paths))
 
     def _import_from_photos(self):
-        script = '''
+        import time
+        ts = int(time.time() * 1000)
+        script = f'''
 tell application "Photos"
     set sel to (get selection)
-    if sel is {} then
+    if sel is {{}} then
         return "ERROR:no_selection"
     end if
-    set outPaths to {}
+    set outPaths to ""
     repeat with i from 1 to count of sel
-        set ts to (do shell script "date +%s%N")
-        set outPath to "/tmp/ocr_temp_" & ts & "_" & i & ".jpg"
-        export {item i of sel} to (POSIX file outPath) with using originals
-        set end of outPaths to outPath
+        set outPath to "/tmp/ocr_temp_{ts}_" & i & ".jpg"
+        export {{item i of sel}} to (POSIX file outPath) with using originals
+        set outPaths to outPaths & outPath & "\n"
     end repeat
     return outPaths
 end tell'''
@@ -364,7 +367,7 @@ end tell'''
         if result.startswith("ERROR:no_selection"):
             messagebox.showinfo("无选中图片", "请先在 Photos 中选择图片，然后再点此按钮。")
             return
-        paths = [p.strip() for p in result.split(",") if p.strip()]
+        paths = [p.strip() for p in result.splitlines() if p.strip()]
         self._add_images(paths)
 
     # ── Placeholder handlers (implemented in later tasks) ──────
