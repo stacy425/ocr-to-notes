@@ -4,6 +4,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import tkinter as tk
 from tkinter import messagebox, ttk, filedialog
 
@@ -370,8 +371,68 @@ end tell'''
         paths = [p.strip() for p in result.splitlines() if p.strip()]
         self._add_images(paths)
 
+    # ── Process handler ────────────────────────────────────────
+    def _process(self):
+        if not self.image_paths:
+            messagebox.showwarning("无图片", "请先添加至少一张图片。")
+            return
+
+        self.status_var.set("识别中…")
+        self.root.update_idletasks()
+
+        def worker():
+            try:
+                raw = ocr_images(self.image_paths)
+            except Exception as e:
+                self.root.after(0, lambda: self._on_process_error(f"OCR 失败：{e}"))
+                return
+
+            self.raw_text = raw
+            self.root.after(0, lambda: self._update_raw_tab(raw))
+            self.root.after(0, lambda: self.status_var.set("分析中…"))
+
+            try:
+                result = analyze_text(raw)
+                self.analysis = result
+                self.root.after(0, lambda: self._update_analysis_ui(result))
+            except Exception as e:
+                self.root.after(0, lambda: self._on_analysis_error(str(e), raw))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _update_raw_tab(self, text: str):
+        self.raw_text_widget.delete("1.0", "end")
+        self.raw_text_widget.insert("1.0", text)
+
+    def _update_analysis_ui(self, result: dict):
+        # Cleaned tab
+        cleaned = result.get("cleaned_content", self.raw_text)
+        self.cleaned_text.delete("1.0", "end")
+        self.cleaned_text.insert("1.0", cleaned)
+
+        # Analysis panel
+        self.lbl_category.config(text=f"类型：{result.get('category', '—')}")
+        self.lbl_summary.config(text=f"摘要：{result.get('summary', '—')}")
+
+        # Pre-fill save fields
+        self.title_var.set(result.get("suggested_title", ""))
+        self.folder_var.set(result.get("suggested_folder", ""))
+
+        self.status_var.set("分析完成，请确认后保存")
+
+    def _on_process_error(self, msg: str):
+        self.status_var.set("识别失败")
+        messagebox.showerror("识别失败", msg)
+
+    def _on_analysis_error(self, msg: str, raw: str):
+        self.cleaned_text.delete("1.0", "end")
+        self.cleaned_text.insert("1.0", raw)
+        self.lbl_category.config(text="类型：—")
+        self.lbl_summary.config(text="摘要：分析失败，请手动填写标题")
+        self.status_var.set("分析失败，已显示原始文字")
+        messagebox.showwarning("分析失败", f"Claude 分析未成功，已回退到原始文字。\n\n{msg}")
+
     # ── Placeholder handlers (implemented in later tasks) ──────
-    def _process(self): pass
     def _save_new_note(self): pass
     def _append_note(self): pass
 
