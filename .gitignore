@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+*.pyo
+.env
+.env.*
+/tmp/ocr_temp_*
+.DS_Store
