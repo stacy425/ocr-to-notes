@@ -4,9 +4,15 @@ import os
 import subprocess
 import sys
 import tkinter as tk
-from tkinter import messagebox
+from tkinter import messagebox, ttk, filedialog
 
 from anthropic import Anthropic
+from tkinterdnd2 import TkinterDnD, DND_FILES
+from PIL import Image, ImageTk
+
+
+SUPPORTED_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".webp"}
+THUMB_SIZE = (80, 80)
 
 
 REQUIRED_ENV_VARS = ["ANTHROPIC_BASE_URL", "ANTHROPIC_MODEL"]
@@ -175,6 +181,95 @@ end tell'''
     run_applescript(script)
 
 
+class App:
+    def __init__(self):
+        self.root = TkinterDnD.Tk()
+        self.root.title("OCR to Notes")
+        self.root.resizable(False, False)
+
+        # State
+        self.image_paths: list[str] = []   # ordered list of paths
+        self.thumb_refs: list[ImageTk.PhotoImage] = []  # prevent GC
+        self.raw_text: str = ""
+        self.analysis: dict = {}
+
+        self._build_ui()
+        self.root.mainloop()
+
+    def _build_ui(self):
+        pad = {"padx": 8, "pady": 4}
+
+        # ── Drop zone ──────────────────────────────────────────
+        self.drop_frame = tk.LabelFrame(self.root, text="拖拽图片到此处（支持多选）",
+                                        width=480, height=80)
+        self.drop_frame.pack(fill="x", **pad)
+        self.drop_frame.pack_propagate(False)
+        self.drop_frame.drop_target_register(DND_FILES)
+        self.drop_frame.dnd_bind("<<Drop>>", self._on_drop)
+
+        # ── Buttons row ────────────────────────────────────────
+        btn_frame = tk.Frame(self.root)
+        btn_frame.pack(fill="x", **pad)
+        tk.Button(btn_frame, text="选择文件（可多选）", command=self._choose_files).pack(side="left")
+        tk.Button(btn_frame, text="从 Photos 导入", command=self._import_from_photos).pack(side="left", padx=4)
+
+        # ── Thumbnail sorting area ─────────────────────────────
+        self.thumb_frame = tk.LabelFrame(self.root, text="图片排序")
+        self.thumb_frame.pack(fill="x", **pad)
+
+        # ── Process button ─────────────────────────────────────
+        tk.Button(self.root, text="确认顺序，提取并分析",
+                  command=self._process, bg="#4a90d9", fg="white",
+                  font=("", 12, "bold")).pack(fill="x", **pad)
+
+        # ── Result tabs ────────────────────────────────────────
+        self.notebook = ttk.Notebook(self.root)
+        self.notebook.pack(fill="both", expand=True, **pad)
+
+        self.cleaned_text = tk.Text(self.notebook, height=10, wrap="word")
+        self.raw_text_widget = tk.Text(self.notebook, height=10, wrap="word")
+        self.notebook.add(self.cleaned_text, text="清洗版")
+        self.notebook.add(self.raw_text_widget, text="原始版")
+
+        # ── Analysis panel ─────────────────────────────────────
+        analysis_frame = tk.LabelFrame(self.root, text="分析结果")
+        analysis_frame.pack(fill="x", **pad)
+        self.lbl_category = tk.Label(analysis_frame, text="类型：—", anchor="w")
+        self.lbl_category.pack(fill="x")
+        self.lbl_summary = tk.Label(analysis_frame, text="摘要：—", anchor="w", wraplength=460)
+        self.lbl_summary.pack(fill="x")
+
+        # ── Save controls ──────────────────────────────────────
+        save_frame = tk.Frame(self.root)
+        save_frame.pack(fill="x", **pad)
+        tk.Label(save_frame, text="笔记标题：").grid(row=0, column=0, sticky="w")
+        self.title_var = tk.StringVar()
+        tk.Entry(save_frame, textvariable=self.title_var, width=40).grid(row=0, column=1, sticky="ew")
+        tk.Label(save_frame, text="目标文件夹：").grid(row=1, column=0, sticky="w")
+        self.folder_var = tk.StringVar()
+        tk.Entry(save_frame, textvariable=self.folder_var, width=40).grid(row=1, column=1, sticky="ew")
+        save_frame.columnconfigure(1, weight=1)
+
+        action_frame = tk.Frame(self.root)
+        action_frame.pack(fill="x", **pad)
+        tk.Button(action_frame, text="新建笔记", command=self._save_new_note).pack(side="left")
+        tk.Button(action_frame, text="追加到已有笔记", command=self._append_note).pack(side="left", padx=4)
+
+        # ── Status bar ─────────────────────────────────────────
+        self.status_var = tk.StringVar(value="就绪")
+        tk.Label(self.root, textvariable=self.status_var, anchor="w",
+                 relief="sunken").pack(fill="x", side="bottom")
+
+    # ── Placeholder handlers (implemented in later tasks) ──────
+    def _on_drop(self, event): pass
+    def _choose_files(self): pass
+    def _import_from_photos(self): pass
+    def _process(self): pass
+    def _save_new_note(self): pass
+    def _append_note(self): pass
+    def _refresh_thumbs(self): pass
+
+
 if __name__ == "__main__":
     check_env()
-    print("env ok")
+    App()
