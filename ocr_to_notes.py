@@ -199,6 +199,11 @@ class App:
     def _build_ui(self):
         pad = {"padx": 8, "pady": 4}
 
+        # ── Status bar (must be packed first to stay at bottom) ──
+        self.status_var = tk.StringVar(value="就绪")
+        tk.Label(self.root, textvariable=self.status_var, anchor="w",
+                 relief="sunken").pack(fill="x", side="bottom")
+
         # ── Drop zone ──────────────────────────────────────────
         self.drop_frame = tk.LabelFrame(self.root, text="拖拽图片到此处（支持多选）",
                                         width=480, height=80)
@@ -254,11 +259,6 @@ class App:
         action_frame.pack(fill="x", **pad)
         tk.Button(action_frame, text="新建笔记", command=self._save_new_note).pack(side="left")
         tk.Button(action_frame, text="追加到已有笔记", command=self._append_note).pack(side="left", padx=4)
-
-        # ── Status bar ─────────────────────────────────────────
-        self.status_var = tk.StringVar(value="就绪")
-        tk.Label(self.root, textvariable=self.status_var, anchor="w",
-                 relief="sunken").pack(fill="x", side="bottom")
 
     # ── Placeholder handlers (implemented in later tasks) ──────
     def _on_drop(self, event): pass
