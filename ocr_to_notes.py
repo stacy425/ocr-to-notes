@@ -487,10 +487,12 @@ end tell'''
             if not sel:
                 messagebox.showwarning("未选择", "请选择一个笔记。", parent=dialog)
                 return
+            confirm_btn.config(state="disabled")
             chosen.set(names[sel[0]])
             dialog.destroy()
 
-        tk.Button(dialog, text="确认追加", command=on_confirm).pack(pady=(4, 12))
+        confirm_btn = tk.Button(dialog, text="确认追加", command=on_confirm)
+        confirm_btn.pack(pady=(4, 12))
         dialog.wait_window()
 
         note_name = chosen.get()
