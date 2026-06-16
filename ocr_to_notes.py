@@ -128,19 +128,26 @@ def run_applescript(script: str) -> str:
 
 def get_note_names() -> list[str]:
     """Return list of all note names from Mac Notes."""
-    script = 'tell application "Notes" to get name of every note'
+    script = '''tell application "Notes"
+    set noteNames to name of every note
+    set output to ""
+    repeat with n in noteNames
+        set output to output & n & "\n"
+    end repeat
+    return output
+end tell'''
     raw = run_applescript(script)
     if not raw:
         return []
-    return [n.strip() for n in raw.split(",")]
+    return [n for n in raw.splitlines() if n]
 
 
 def create_note(title: str, body: str, folder: str = "") -> None:
     """Create a new note. Creates folder if it doesn't exist."""
-    safe_title = title.replace('"', '\\"')
+    safe_title = title.replace("\\", "\\\\").replace('"', '\\"')
     safe_body = body.replace("\\", "\\\\").replace('"', '\\"')
     if folder:
-        safe_folder = folder.replace('"', '\\"')
+        safe_folder = folder.replace("\\", "\\\\").replace('"', '\\"')
         script = f'''
 tell application "Notes"
     if not (exists folder "{safe_folder}") then
@@ -163,7 +170,7 @@ def append_to_note(note_name: str, content: str) -> None:
     script = f'''
 tell application "Notes"
     set theNote to first note whose name is "{safe_name}"
-    set body of theNote to (body of theNote) & "\\n\\n" & "{safe_content}"
+    set body of theNote to (body of theNote) & return & return & "{safe_content}"
 end tell'''
     run_applescript(script)
 
