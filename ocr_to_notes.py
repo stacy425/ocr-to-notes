@@ -225,9 +225,10 @@ class App:
         self.thumb_frame.pack(fill="x", **pad)
 
         # ── Process button ─────────────────────────────────────
-        tk.Button(self.root, text="确认顺序，提取并分析",
+        self.process_btn = tk.Button(self.root, text="确认顺序，提取并分析",
                   command=self._process, bg="#4a90d9", fg="white",
-                  font=("", 12, "bold")).pack(fill="x", **pad)
+                  font=("", 12, "bold"))
+        self.process_btn.pack(fill="x", **pad)
 
         # ── Result tabs ────────────────────────────────────────
         self.notebook = ttk.Notebook(self.root)
@@ -377,6 +378,7 @@ end tell'''
             messagebox.showwarning("无图片", "请先添加至少一张图片。")
             return
 
+        self.process_btn.config(state="disabled")
         self.status_var.set("识别中…")
         self.root.update_idletasks()
 
@@ -390,6 +392,7 @@ end tell'''
             self.raw_text = raw
             self.root.after(0, lambda: self._update_raw_tab(raw))
             self.root.after(0, lambda: self.status_var.set("分析中…"))
+            self.root.update_idletasks()  # flush pending UI updates before analysis
 
             try:
                 result = analyze_text(raw)
@@ -419,8 +422,10 @@ end tell'''
         self.folder_var.set(result.get("suggested_folder", ""))
 
         self.status_var.set("分析完成，请确认后保存")
+        self.process_btn.config(state="normal")
 
     def _on_process_error(self, msg: str):
+        self.process_btn.config(state="normal")
         self.status_var.set("识别失败")
         messagebox.showerror("识别失败", msg)
 
@@ -430,6 +435,7 @@ end tell'''
         self.lbl_category.config(text="类型：—")
         self.lbl_summary.config(text="摘要：分析失败，请手动填写标题")
         self.status_var.set("分析失败，已显示原始文字")
+        self.process_btn.config(state="normal")
         messagebox.showwarning("分析失败", f"Claude 分析未成功，已回退到原始文字。\n\n{msg}")
 
     # ── Placeholder handlers (implemented in later tasks) ──────
