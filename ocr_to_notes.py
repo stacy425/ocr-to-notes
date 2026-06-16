@@ -54,6 +54,8 @@ def encode_image(path: str) -> tuple[str, str]:
 
 def ocr_images(image_paths: list[str]) -> str:
     """Extract and merge text from one or more images via Claude Vision."""
+    if not image_paths:
+        raise ValueError("image_paths must not be empty")
     client = get_client()
     model = os.environ["ANTHROPIC_MODEL"]
 
@@ -109,6 +111,7 @@ def analyze_text(raw_text: str) -> dict:
     # Strip markdown code fences if model wraps anyway
     if text.startswith("```"):
         text = text.split("\n", 1)[1].rsplit("```", 1)[0].strip()
+    # Raises json.JSONDecodeError if model returns non-JSON despite instructions
     return json.loads(text)
 
 
