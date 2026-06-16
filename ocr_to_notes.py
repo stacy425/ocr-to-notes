@@ -1,6 +1,7 @@
 import base64
 import json
 import os
+import re
 import subprocess
 import sys
 import tkinter as tk
@@ -260,14 +261,116 @@ class App:
         tk.Button(action_frame, text="新建笔记", command=self._save_new_note).pack(side="left")
         tk.Button(action_frame, text="追加到已有笔记", command=self._append_note).pack(side="left", padx=4)
 
+    # ── Image input handlers ───────────────────────────────────
+    def _add_images(self, paths: list[str]):
+        valid_exts = SUPPORTED_EXTS
+        added = 0
+        for p in paths:
+            p = p.strip().strip("{}")  # tkinterdnd2 wraps paths with braces on macOS
+            if not os.path.isfile(p):
+                continue
+            if os.path.splitext(p)[1].lower() not in valid_exts:
+                messagebox.showwarning("格式不支持", f"跳过不支持的文件：{os.path.basename(p)}\n支持格式：jpg/png/gif/webp")
+                continue
+            if p not in self.image_paths:
+                self.image_paths.append(p)
+                added += 1
+        if added:
+            self._refresh_thumbs()
+            self.status_var.set(f"已添加 {len(self.image_paths)} 张图片")
+
+    def _refresh_thumbs(self):
+        # Destroy previous widgets
+        for w in self.thumb_frame.winfo_children():
+            w.destroy()
+        self.thumb_refs.clear()
+
+        for idx, path in enumerate(self.image_paths):
+            frame = tk.Frame(self.thumb_frame, relief="ridge", bd=1)
+            frame.grid(row=0, column=idx, padx=4, pady=4)
+
+            try:
+                img = Image.open(path)
+                img.thumbnail(THUMB_SIZE)
+                photo = ImageTk.PhotoImage(img)
+            except Exception:
+                photo = None
+            self.thumb_refs.append(photo)
+
+            if photo:
+                tk.Label(frame, image=photo).pack()
+            tk.Label(frame, text=f"{idx+1}", font=("", 9)).pack()
+
+            btn_frame = tk.Frame(frame)
+            btn_frame.pack()
+            if idx > 0:
+                tk.Button(btn_frame, text="←", width=2,
+                          command=lambda i=idx: self._move_image(i, -1)).pack(side="left")
+            if idx < len(self.image_paths) - 1:
+                tk.Button(btn_frame, text="→", width=2,
+                          command=lambda i=idx: self._move_image(i, 1)).pack(side="left")
+            tk.Button(btn_frame, text="×", width=2, fg="red",
+                      command=lambda i=idx: self._remove_image(i)).pack(side="left")
+
+    def _move_image(self, idx: int, direction: int):
+        new_idx = idx + direction
+        self.image_paths[idx], self.image_paths[new_idx] = \
+            self.image_paths[new_idx], self.image_paths[idx]
+        self._refresh_thumbs()
+
+    def _remove_image(self, idx: int):
+        self.image_paths.pop(idx)
+        self._refresh_thumbs()
+        self.status_var.set(f"已添加 {len(self.image_paths)} 张图片")
+
+    def _on_drop(self, event):
+        # tkinterdnd2 gives space-separated paths, braces around paths with spaces
+        raw = event.data
+        # Split on spaces but respect brace groups
+        paths = re.findall(r'\{[^}]+\}|\S+', raw)
+        self._add_images(paths)
+
+    def _choose_files(self):
+        paths = filedialog.askopenfilenames(
+            title="选择图片",
+            filetypes=[("图片文件", "*.jpg *.jpeg *.png *.gif *.webp"), ("所有文件", "*.*")]
+        )
+        self._add_images(list(paths))
+
+    def _import_from_photos(self):
+        script = '''
+tell application "Photos"
+    set sel to (get selection)
+    if sel is {} then
+        return "ERROR:no_selection"
+    end if
+    set outPaths to {}
+    repeat with i from 1 to count of sel
+        set ts to (do shell script "date +%s%N")
+        set outPath to "/tmp/ocr_temp_" & ts & "_" & i & ".jpg"
+        export {item i of sel} to (POSIX file outPath) with using originals
+        set end of outPaths to outPath
+    end repeat
+    return outPaths
+end tell'''
+        try:
+            result = run_applescript(script)
+        except RuntimeError as e:
+            if "not authorized" in str(e).lower():
+                messagebox.showerror("权限不足", "请在「系统设置 → 隐私与安全性 → 照片」中授权 Terminal 访问 Photos。")
+            else:
+                messagebox.showerror("Photos 导入失败", str(e))
+            return
+        if result.startswith("ERROR:no_selection"):
+            messagebox.showinfo("无选中图片", "请先在 Photos 中选择图片，然后再点此按钮。")
+            return
+        paths = [p.strip() for p in result.split(",") if p.strip()]
+        self._add_images(paths)
+
     # ── Placeholder handlers (implemented in later tasks) ──────
-    def _on_drop(self, event): pass
-    def _choose_files(self): pass
-    def _import_from_photos(self): pass
     def _process(self): pass
     def _save_new_note(self): pass
     def _append_note(self): pass
-    def _refresh_thumbs(self): pass
 
 
 if __name__ == "__main__":
